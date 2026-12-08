@@ -1,0 +1,40 @@
+{
+  "name": "dsh-model-monitor",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness model monitor panel: current model with input/output token speeds, day/week/month/year token usage and cost, model speed and call-volume rankings.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/client.js",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "license": "MIT",
+  "keywords": ["deepseek-harness", "dsh-plugin", "monitor", "tokens", "cost", "gpu", "temperature"],
+  "repository": { "type": "git", "url": "git+https://github.com/happy256/dsh-model-monitor.git" },
+  "homepage": "https://github.com/happy256/dsh-model-monitor#readme",
+  "bugs": { "url": "https://github.com/happy256/dsh-model-monitor/issues" },
+  "engines": { "node": ">=22.19.0", "dsh": ">=0.2.1" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar"]
+    }
+  }
+}

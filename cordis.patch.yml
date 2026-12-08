@@ -1,0 +1,4 @@
+# dsh-model-monitor bundle patch: mounts the model-monitor host row.
+- insert:
+    - id: model-monitor
+      name: "dsh-model-monitor"
