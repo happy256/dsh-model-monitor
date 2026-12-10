@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-monitor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DeepSeek Harness model monitor panel: current model with input/output token speeds, day/week/month/year token usage and cost, model speed and call-volume rankings.",
   "type": "module",
   "main": "index.js",

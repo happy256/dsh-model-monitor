@@ -273,6 +273,19 @@ eq(dayKey(new Date(2026, 10, 30, 23, 59, 59).getTime()), '2026-11-30', 'dayKey l
   console.log('ROUTE_GUARDS_OK')
 }
 
+{
+  const { readFileSync } = await import('node:fs')
+  const srcSeed = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const seedLines = srcSeed
+    .split('\n')
+    .filter((line) => line.includes('seedPricesFromDays()') && !line.trimStart().startsWith('function '))
+  if (seedLines.length !== 2) {
+    console.log(`SEED_LAZY_FAIL: expected 2 seedPricesFromDays() call sites, found ${seedLines.length}`)
+    process.exit(1)
+  }
+  console.log('SEED_LAZY_OK')
+}
+
 if (failures > 0) {
   console.log(`FAIL host-test: ${failures} assertion(s) failed`)
   process.exit(1)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+Fixed: default price seeding now also triggers lazily when the panel first reads the ledger (fresh installs with no history at startup previously stayed unpriced until the next host restart).
+
 ## 0.2.0
 
 Fixed: hardware cards now collect the first GPU/CPU sample at startup instead of waiting one poll interval after a host restart.

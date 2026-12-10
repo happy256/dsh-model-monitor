@@ -952,6 +952,7 @@ export function apply(ctx, config) {
         handler: (req, res) => {
           if (req.method !== 'GET') return json(res, 405, { ok: false, error: 'method-not-allowed' })
           try {
+            if (seedPricesFromDays()) persistStore(ctx.logger)
             const range = ledgerRange(queryOf(req))
             if (range === null) return json(res, 400, { ok: false, error: 'invalid-range' })
             return json(res, 200, ledgerView(range))
