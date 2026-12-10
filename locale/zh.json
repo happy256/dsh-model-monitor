@@ -43,6 +43,8 @@
   "activeNow": "进行中",
   "legendTokens": "Token 量",
   "legendSpeed": "平均输出速度",
+  "metricTokens": "Token 量",
+  "metricCost": "费用",
   "estNote": "流式估算值",
   "prefilling": "prefill 中…",
   "lastCallNote": "上次调用",
@@ -50,5 +52,13 @@
   "collapse": "收起",
   "clickForDetail": "点击查看明细",
   "noActive": "当前没有进行中的调用",
-  "noData": "暂无数据"
+  "noData": "暂无数据",
+  "peakNote": "峰谷计价：高峰=北京时间周一至周五 9-12、14-18（法定节假日为空闲），按调用完成时刻；2026-2027 节假日表已内置；旧数据无法拆分峰谷，按峰价保守计",
+  "offPeakGroup": "空闲(低谷)",
+  "peakGroup": "高峰",
+  "colPriceIn": "输入",
+  "colPriceCacheR": "缓存命中",
+  "colPriceCacheW": "缓存写",
+  "colPriceOut": "输出",
+  "addPeakRow": "+ 高峰档"
 }

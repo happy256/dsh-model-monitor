@@ -83,10 +83,110 @@ function emptyCell() {
   }
 }
 
-function migrateCell(raw) {
+// --- peak / off-peak determination --------------------------------------
+// Beijing time is a fixed +8h offset (Asia/Shanghai has no DST), so the whole
+// check is plain UTC arithmetic: the host timezone and Intl never matter.
+const BEIJING_OFFSET_MS = 8 * 3600 * 1000
+
+function bjDateParts(dateMs) {
+  const d = new Date(dateMs + BEIJING_OFFSET_MS)
+  return {
+    y: d.getUTCFullYear(),
+    m: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+    dow: d.getUTCDay(),
+    h: d.getUTCHours(),
+  }
+}
+
+// Statutory holidays from the State Council 2026/2027 holiday-arrangement
+// notices (gov.cn). Make-up workdays land on a weekend and therefore stay
+// off-peak, exactly as the literal Mon-Fri rule reads.
+const HOLIDAYS = new Set([
+  '2026-01-01',
+  '2026-01-02',
+  '2026-01-03',
+  '2026-02-15',
+  '2026-02-16',
+  '2026-02-17',
+  '2026-02-18',
+  '2026-02-19',
+  '2026-02-20',
+  '2026-02-21',
+  '2026-02-22',
+  '2026-02-23',
+  '2026-04-04',
+  '2026-04-05',
+  '2026-04-06',
+  '2026-05-01',
+  '2026-05-02',
+  '2026-05-03',
+  '2026-05-04',
+  '2026-05-05',
+  '2026-06-19',
+  '2026-06-20',
+  '2026-06-21',
+  '2026-09-25',
+  '2026-09-26',
+  '2026-09-27',
+  '2026-10-01',
+  '2026-10-02',
+  '2026-10-03',
+  '2026-10-04',
+  '2026-10-05',
+  '2026-10-06',
+  '2026-10-07',
+  '2027-01-01',
+  '2027-01-02',
+  '2027-01-03',
+  '2027-02-05',
+  '2027-02-06',
+  '2027-02-07',
+  '2027-02-08',
+  '2027-02-09',
+  '2027-02-10',
+  '2027-02-11',
+  '2027-02-12',
+  '2027-02-13',
+  '2027-04-03',
+  '2027-04-04',
+  '2027-04-05',
+  '2027-05-01',
+  '2027-05-02',
+  '2027-05-03',
+  '2027-05-04',
+  '2027-05-05',
+  '2027-06-09',
+  '2027-09-15',
+  '2027-10-01',
+  '2027-10-02',
+  '2027-10-03',
+  '2027-10-04',
+  '2027-10-05',
+  '2027-10-06',
+  '2027-10-07',
+])
+
+// Peak: Monday-Friday, not a statutory holiday, hour in [9,12) or [14,18).
+function isPeakTime(dateMs) {
+  if (!Number.isFinite(dateMs)) return false
+  const p = bjDateParts(dateMs)
+  if (p.dow === 0 || p.dow === 6) return false
+  const key = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`
+  if (HOLIDAYS.has(key)) return false
+  return (p.h >= 9 && p.h < 12) || (p.h >= 14 && p.h < 18)
+}
+
+// pk is the optional peak sub-bucket (a subset of the main bucket): it is only
+// materialized once peak traffic has actually been recorded, so old cells and
+// empty cells keep their original compact shape.
+function migrateCell(raw, nested) {
   const cell = emptyCell()
   if (raw === null || typeof raw !== 'object') return cell
   for (const key of Object.keys(cell)) cell[key] = num(raw[key])
+  if (!nested && raw.pk !== null && typeof raw.pk === 'object' && !Array.isArray(raw.pk)) {
+    cell.pk = migrateCell(raw.pk, true)
+  }
   return cell
 }
 
@@ -122,7 +222,9 @@ function normalizeUsageArg(usage) {
 
 // usage may be a normalized {in,out,...} bundle or a raw TokenUsage.
 // ttftMs / decodeMs are validated here: non-finite or <=0 contributes no sample.
-function mergeCell(cell, usage, ttftMs, decodeMs) {
+// peak === true also folds the very same increment into the peak sub-bucket,
+// so pk always stays a subset of the main totals (pk <= main).
+function mergeCell(cell, usage, ttftMs, decodeMs, peak) {
   const target = cell !== null && typeof cell === 'object' ? cell : emptyCell()
   const nums = normalizeUsageArg(usage)
   target.calls = num(target.calls) + 1
@@ -131,6 +233,16 @@ function mergeCell(cell, usage, ttftMs, decodeMs) {
   target.cacheRead = num(target.cacheRead) + nums.cacheRead
   target.cacheWrite = num(target.cacheWrite) + nums.cacheWrite
   target.reasoning = num(target.reasoning) + nums.reasoning
+  if (peak === true) {
+    const pk = target.pk !== null && typeof target.pk === 'object' ? target.pk : emptyCell()
+    target.pk = pk
+    pk.calls = num(pk.calls) + 1
+    pk.in = num(pk.in) + nums.in
+    pk.out = num(pk.out) + nums.out
+    pk.cacheRead = num(pk.cacheRead) + nums.cacheRead
+    pk.cacheWrite = num(pk.cacheWrite) + nums.cacheWrite
+    pk.reasoning = num(pk.reasoning) + nums.reasoning
+  }
   if (typeof ttftMs === 'number' && Number.isFinite(ttftMs) && ttftMs > 0) {
     target.ttftMsSum = num(target.ttftMsSum) + ttftMs
     target.ttftMsN = num(target.ttftMsN) + 1
@@ -201,7 +313,29 @@ function validatePrices(arr) {
       if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null
       rates[field] = v
     }
-    out.push({ provider, model, currency, input: rates.input, cacheRead: rates.cacheRead, cacheWrite: rates.cacheWrite, output: rates.output })
+    const entry = {
+      provider,
+      model,
+      currency,
+      input: rates.input,
+      cacheRead: rates.cacheRead,
+      cacheWrite: rates.cacheWrite,
+      output: rates.output,
+    }
+    // Optional peak tier: when present all four rates are required, and the
+    // row is flagged peakPrices so the client switches to the two-tier model.
+    if (row.peak !== undefined && row.peak !== null) {
+      if (typeof row.peak !== 'object' || Array.isArray(row.peak)) return null
+      const peak = {}
+      for (const field of ['input', 'cacheRead', 'cacheWrite', 'output']) {
+        const v = row.peak[field]
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null
+        peak[field] = v
+      }
+      entry.peak = peak
+      entry.peakPrices = true
+    }
+    out.push(entry)
   }
   return out
 }
@@ -256,6 +390,44 @@ function loadStore() {
 let store = loadStore()
 let saveTimer = null
 const active = new Map()
+
+// One-time seed: an installed plugin that has already collected usage but has
+// no price table at all gets the DeepSeek official flash rates (verified
+// 2026-10, CNY per 1M tokens): off-peak 1 / 0.02 / 0 / 4, peak 2 / 0.04 / 0 / 8.
+// Rows are editable in the panel; the seed only ever runs when the table is
+// empty and at least one model row exists.
+function seedPricesFromDays() {
+  if (!Array.isArray(store.prices) || store.prices.length > 0) return false
+  const rows = []
+  const seen = new Set()
+  for (const date of Object.keys(store.days).sort()) {
+    const providers = store.days[date]
+    if (providers === null || typeof providers !== 'object') continue
+    for (const provider of Object.keys(providers).sort()) {
+      const models = providers[provider]
+      if (models === null || typeof models !== 'object') continue
+      for (const model of Object.keys(models).sort()) {
+        const key = `${provider}\u0000${model}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        rows.push({
+          provider,
+          model,
+          currency: 'CNY',
+          input: 1,
+          cacheRead: 0.02,
+          cacheWrite: 0,
+          output: 4,
+          peak: { input: 2, cacheRead: 0.04, cacheWrite: 0, output: 8 },
+          peakPrices: true,
+        })
+      }
+    }
+  }
+  if (rows.length === 0) return false
+  store.prices = rows
+  return true
+}
 
 function storeBytes() {
   try {
@@ -317,7 +489,7 @@ function recordUsage(options, usage, usageAt, timing) {
   const decodeMs =
     firstTokAt !== null && lastChunkAt !== null && lastChunkAt > firstTokAt && nums.out > 0 ? lastChunkAt - firstTokAt : null
   const cell = cellOf(store.days, dayKey(at), provider, model)
-  mergeCell(cell, nums, ttftMs, decodeMs)
+  mergeCell(cell, nums, ttftMs, decodeMs, isPeakTime(at))
   store.recent.unshift({
     t: at,
     provider,
@@ -540,7 +712,19 @@ function estTokens(s) {
   return cjk + other * 0.25
 }
 
-export const __mm = { dayKey, emptyCell, mergeCell, validatePrices, parseUsageNums, parseNvidiaSmi, estTokens }
+export const __mm = {
+  dayKey,
+  emptyCell,
+  migrateCell,
+  mergeCell,
+  validatePrices,
+  parseUsageNums,
+  parseNvidiaSmi,
+  estTokens,
+  isPeakTime,
+  bjDateParts,
+  HOLIDAYS,
+}
 
 function json(res, code, obj) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' })
@@ -693,6 +877,8 @@ function healthView() {
 export function apply(ctx, config) {
   config = config || {}
 
+  if (seedPricesFromDays()) persistStore(ctx.logger)
+
   const tap = (options, next) => {
     const downstream = next()
     const sessionId = safeId(options && options.sessionId)
@@ -818,6 +1004,8 @@ export function apply(ctx, config) {
   }, 'model-monitor routes')
 
   ctx.effect(() => {
+    void collectHwGpu()
+    void collectHwCpu()
     const gpuTimer = setInterval(() => {
       void collectHwGpu()
     }, HW_POLL_MS)

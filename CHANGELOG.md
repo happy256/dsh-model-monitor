@@ -1,11 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+Fixed: hardware cards now collect the first GPU/CPU sample at startup instead of waiting one poll interval after a host restart.
+
+Added: trend chart cost metric (tokens | cost toggle, peak/off-peak aware daily buckets); ranking tables with fixed aligned columns and fixed-length bar tracks; price editor relaid out as a labeled column grid.
+
+(Note: a route-admission guard for the HTTP API was trialled and rolled back pending host API stabilization; the routes remain loopback-only.)
+
 ## 0.1.0
 
 Initial release.
 
 - Live current-model panel with approximate input/output token speeds (1 s polling, stream-side estimate during calls, exact usage accounting at call end).
-- Day / week / month / year token usage and cost; per-model editable price tables (per 1M tokens, CNY/USD).
+- Day / week / month / year token usage and cost; per-model editable price tables (per 1M tokens, CNY/USD), including peak/off-peak two-rate billing (Beijing Mon–Fri 09–12 & 14–18, CN statutory holidays 2026–2027 built in, finish-time basis; legacy unsplit data billed at peak as a conservative bound; fresh installs seed DeepSeek flash official rates).
 - Model rankings by weighted speed and by call volume / tokens / cost; sortable tables with inline bars.
 - GPU temperature / utilization / power via nvidia-smi (5 s, 1-hour history); CPU temperature attempt chain (ACPI / LibreHardwareMonitor / OpenHardwareMonitor / Win32 probe) with honest N/A.
 - Click-to-expand detail tables on all cards; sortable SVG trend chart; bilingual zh/en UI; loopback-only unauthenticated API (documented limitation).

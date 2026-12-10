@@ -181,6 +181,98 @@ eq(dayKey(new Date(2026, 10, 30, 23, 59, 59).getTime()), '2026-11-30', 'dayKey l
   ok(Math.abs(__mm.estTokens('a b') - 0.5) < 1e-9, 'estTokens whitespace not counted')
 }
 
+// --- isPeakTime: Beijing fixed +8h, 2026-2027 statutory holidays --------
+{
+  const { isPeakTime, HOLIDAYS } = __mm
+  eq(isPeakTime(Date.UTC(2026, 6, 1, 2, 0)), true, 'isPeakTime Wed 10:00 Beijing')
+  eq(isPeakTime(Date.UTC(2026, 6, 1, 5, 0)), false, 'isPeakTime 13:00 lunch gap')
+  eq(isPeakTime(Date.UTC(2026, 6, 1, 1, 0)), true, 'isPeakTime 09:00 left-closed')
+  eq(isPeakTime(Date.UTC(2026, 6, 1, 4, 0)), false, 'isPeakTime 12:00 right-open')
+  eq(isPeakTime(Date.UTC(2026, 6, 1, 10, 0)), false, 'isPeakTime 18:00 right-open')
+  eq(isPeakTime(Date.UTC(2026, 9, 1, 2, 0)), false, 'isPeakTime 2026-10-01 Beijing holiday')
+  eq(isPeakTime(Date.UTC(2026, 9, 30, 2, 0)), true, 'isPeakTime 2026-10-30 Beijing Fri is a peak workday')
+  eq(isPeakTime(Date.UTC(2026, 6, 3, 2, 0)), true, 'isPeakTime 2026-07-03 Fri 10:00 is a peak workday')
+  eq(isPeakTime(Date.UTC(2026, 6, 4, 2, 0)), false, 'isPeakTime Saturday 10:00')
+  eq(isPeakTime(Date.UTC(2027, 1, 5, 2, 0)), false, 'isPeakTime 2027-02-06 Spring Festival')
+  eq(isPeakTime('2026-07-01T10:00:00Z'), false, 'isPeakTime non-number')
+  eq(isPeakTime(Number.NaN), false, 'isPeakTime NaN')
+  eq(HOLIDAYS.size, 62, 'HOLIDAYS has 62 entries')
+  ok(HOLIDAYS.has('2026-02-23') && HOLIDAYS.has('2026-05-05') && HOLIDAYS.has('2027-06-09') && HOLIDAYS.has('2027-10-07'), 'HOLIDAYS spot checks')
+  ok(!HOLIDAYS.has('2026-07-03'), 'HOLIDAYS keeps ordinary workdays out')
+  eq(__mm.bjDateParts(Date.UTC(2026, 6, 1, 16, 30)).d, 2, 'bjDateParts rolls over to the next Beijing day')
+}
+
+// --- pk sub-bucket: peak calls fold the same increment into cell.pk ------
+{
+  const cell = __mm.migrateCell(__mm.emptyCell())
+  ok(cell.pk === undefined, 'pk lazy: absent by default')
+  // peak call
+  mergeCell(cell, { in: 100, out: 40, cacheRead: 7, cacheWrite: 3, reasoning: 5 }, 200, 1000, true)
+  // off-peak call
+  mergeCell(cell, { in: 50, out: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, 300, 500, false)
+  eq(cell.calls, 2, 'pk main calls')
+  eq(cell.in, 150, 'pk main in')
+  eq(cell.out, 50, 'pk main out')
+  ok(cell.pk !== undefined, 'pk created by a peak call')
+  eq(cell.pk.calls, 1, 'pk calls counts only the peak call')
+  eq(cell.pk.in, 100, 'pk in')
+  eq(cell.pk.out, 40, 'pk out')
+  eq(cell.pk.cacheRead, 7, 'pk cacheRead')
+  eq(cell.pk.cacheWrite, 3, 'pk cacheWrite')
+  eq(cell.pk.reasoning, 5, 'pk reasoning')
+  ok(cell.pk.in <= cell.in && cell.pk.out <= cell.out, 'pk stays a subset of main')
+  // a second peak call accumulates into the existing pk bucket
+  mergeCell(cell, { in: 20, out: 5, cacheRead: 1, cacheWrite: 0, reasoning: 0 }, null, null, true)
+  eq(cell.pk.calls, 2, 'pk accumulates on the next peak call')
+  eq(cell.pk.in, 120, 'pk in after second peak call')
+  eq(cell.in, 170, 'main in after second peak call')
+  // round-trip through migrateCell keeps pk (store load + /ledger serialize)
+  const restored = __mm.migrateCell(cell)
+  ok(restored.pk !== undefined, 'migrateCell keeps pk')
+  eq(restored.pk.in, 120, 'migrateCell pk.in survives')
+  eq(restored.pk.calls, 2, 'migrateCell pk.calls survives')
+  ok(__mm.migrateCell({ in: 5 }).pk === undefined, 'migrateCell stays lazy without pk')
+}
+
+// --- validatePrices: optional peak tier ---------------------------------
+{
+  const withPeak = validatePrices([
+    { provider: 'p', model: 'm', currency: 'CNY', input: 1, cacheRead: 0.02, cacheWrite: 0, output: 4, peak: { input: 2, cacheRead: 0.04, cacheWrite: 0, output: 8 } },
+  ])
+  ok(withPeak !== null, 'validatePrices accepts a peak tier')
+  eq(withPeak && withPeak[0].peakPrices, true, 'validatePrices flags peakPrices')
+  eq(withPeak && withPeak[0].peak.input, 2, 'validatePrices keeps peak input')
+  eq(withPeak && withPeak[0].peak.output, 8, 'validatePrices keeps peak output')
+  ok(validatePrices([{ provider: 'p', model: 'm', input: 1, cacheRead: 0, cacheWrite: 0, output: 0, peak: { input: 2, cacheRead: 0.04, cacheWrite: 0 } }]) === null, 'validatePrices rejects incomplete peak')
+  ok(validatePrices([{ provider: 'p', model: 'm', input: 1, cacheRead: 0, cacheWrite: 0, output: 0, peak: { input: -1, cacheRead: 0, cacheWrite: 0, output: 0 } }]) === null, 'validatePrices rejects negative peak rate')
+  ok(validatePrices([{ provider: 'p', model: 'm', input: 1, cacheRead: 0, cacheWrite: 0, output: 0, peak: 'nope' }]) === null, 'validatePrices rejects non-object peak')
+  const legacy = validatePrices([{ provider: 'p', model: 'm', input: 1, cacheRead: 0, cacheWrite: 0, output: 0 }])
+  ok(legacy !== null && legacy[0].peak === undefined && legacy[0].peakPrices === undefined, 'validatePrices keeps the single-tier shape')
+}
+
+// --- route guards: every webServer handler answers host admission first --
+// Pure text assertions: no runtime ctx required.
+{
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const count = (needle) => src.split(needle).length - 1
+  let guardFailures = 0
+  const registers = count('ctx.webServer.register(')
+  if (registers !== 5) {
+    guardFailures += 1
+    console.log(`FAIL route count register=${registers}`)
+  }
+  if (src.includes('rejected(req, res)')) {
+    guardFailures += 1
+    console.log('FAIL v9 rollback: guard code must be absent')
+  }
+  if (guardFailures > 0) {
+    console.log('ROUTE_GUARDS_FAIL')
+    process.exit(1)
+  }
+  console.log('ROUTE_GUARDS_OK')
+}
+
 if (failures > 0) {
   console.log(`FAIL host-test: ${failures} assertion(s) failed`)
   process.exit(1)

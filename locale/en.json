@@ -43,6 +43,8 @@
   "activeNow": "active",
   "legendTokens": "Tokens",
   "legendSpeed": "Avg output speed",
+  "metricTokens": "Tokens",
+  "metricCost": "Cost",
   "estNote": "live estimate",
   "prefilling": "prefilling…",
   "lastCallNote": "last call",
@@ -50,5 +52,13 @@
   "collapse": "collapse",
   "clickForDetail": "click for details",
   "noActive": "no active calls",
-  "noData": "no data"
+  "noData": "no data",
+  "peakNote": "Peak/off-peak pricing: peak = Beijing time Mon-Fri 9-12 and 14-18 (statutory holidays are off-peak), judged at call completion; the 2026-2027 holiday table is built in; legacy data cannot be split and is billed at the peak rate",
+  "offPeakGroup": "Off-peak",
+  "peakGroup": "Peak",
+  "colPriceIn": "Input",
+  "colPriceCacheR": "Cache hit",
+  "colPriceCacheW": "Cache write",
+  "colPriceOut": "Output",
+  "addPeakRow": "+ peak rates"
 }
