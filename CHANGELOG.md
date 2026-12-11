@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+Added: GPU temperature/utilization for AMD Radeon and Intel Arc out of the box — the plugin now bundles LibreHardwareMonitorLib (MPL-2.0, unmodified, loaded via PowerShell) as fallback when nvidia-smi is unavailable; NVIDIA path unchanged and still preferred.
+
 ## 0.2.2
 
 Fixed: GPU probe now falls back to explicit Windows nvidia-smi locations when the host process PATH lacks it; the successful candidate is cached and tried first on later polls.

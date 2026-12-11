@@ -308,6 +308,49 @@ eq(dayKey(new Date(2026, 10, 30, 23, 59, 59).getTime()), '2026-11-30', 'dayKey l
   console.log('SMI_FALLBACK_OK')
 }
 
+// --- parseLhmGpu: bundled LibreHardwareMonitor JSON -> GPU rows ---------
+{
+  const parse = __mm.parseLhmGpu
+  let lhmFailures = 0
+  const lhmEq = (a, b, label) => {
+    if (!Object.is(a, b)) {
+      lhmFailures += 1
+      console.log(`FAIL lhm ${label} got=${JSON.stringify(a)} want=${JSON.stringify(b)}`)
+    }
+  }
+  const two = parse('[{"name":"AMD Radeon RX 6600","bus":"GpuAmd","tempC":51.4,"utilPct":37,"powerW":null,"fanPct":1898},{"name":"Intel Arc A750","bus":"GpuIntel","tempC":44,"utilPct":0,"powerW":22.5,"fanPct":null}]')
+  lhmEq(two.length, 2, 'two-element array keeps both rows')
+  lhmEq(two[0] && two[0].index, 0, 'row0 index 0')
+  lhmEq(two[1] && two[1].index, 1, 'row1 index 1')
+  lhmEq(two[0] && two[0].name, 'AMD Radeon RX 6600', 'row0 name')
+  lhmEq(two[0] && two[0].tempC, 51, 'row0 tempC rounded')
+  lhmEq(two[0] && two[0].utilPct, 37, 'row0 utilPct')
+  lhmEq(two[0] && two[0].powerW, null, 'row0 powerW null')
+  lhmEq(two[0] && two[0].fanPct, null, 'row0 fanPct dropped (RPM)')
+  lhmEq(two[1] && two[1].fanPct, null, 'row1 fanPct null')
+  lhmEq(two[1] && two[1].powerW, 22.5, 'row1 powerW float kept')
+  const bare = parse('{"name":"NVIDIA GeForce GT 1030","bus":"GpuNvidia","tempC":49,"utilPct":3,"powerW":null,"fanPct":1898}')
+  lhmEq(bare.length, 1, 'bare single object wrapped into 1 row')
+  lhmEq(bare[0] && bare[0].index, 0, 'bare object index 0')
+  lhmEq(bare[0] && bare[0].tempC, 49, 'bare object tempC')
+  lhmEq(bare[0] && bare[0].fanPct, null, 'bare object fanPct dropped')
+  lhmEq(parse('NO_GPU_HW').length, 0, 'NO_GPU_HW -> no rows')
+  lhmEq(parse('LHM_FAIL: boom').length, 0, 'LHM_FAIL -> no rows')
+  lhmEq(parse('ADDTYPE_FAIL: 0x80131515').length, 0, 'ADDTYPE_FAIL -> no rows')
+  lhmEq(parse('乱码 ?#(@ 乱码').length, 0, 'garbage -> no rows')
+  lhmEq(parse('').length, 0, 'empty stdout -> no rows')
+  lhmEq(parse(null).length, 0, 'null stdout -> no rows')
+  lhmEq(parse('[{"name":"X","bus":"GpuAmd","tempC":200,"utilPct":5,"powerW":1,"fanPct":1}]').length, 0, 'tempC 200 out of range -> no rows')
+  const clamped = parse('[{"name":"Y","bus":"GpuAmd","tempC":60,"utilPct":120,"powerW":null,"fanPct":null}]')
+  lhmEq(clamped.length, 1, 'clamp row survives')
+  lhmEq(clamped[0] && clamped[0].utilPct, 100, 'utilPct 120 clamped to 100')
+  if (lhmFailures > 0) {
+    console.log(`LHM_PARSE_FAIL: ${lhmFailures} assertion(s) failed`)
+    process.exit(1)
+  }
+  console.log('LHM_PARSE_OK')
+}
+
 if (failures > 0) {
   console.log(`FAIL host-test: ${failures} assertion(s) failed`)
   process.exit(1)

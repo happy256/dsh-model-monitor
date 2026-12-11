@@ -13,9 +13,10 @@
  * provider-side), and the UI labels them as such.
  */
 import { execFile } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const name = 'model-monitor'
 export const inject = ['webServer']
@@ -568,6 +569,101 @@ function parseNvidiaSmi(stdout) {
   return out
 }
 
+// --- bundled LibreHardwareMonitor fallback (AMD Radeon / Intel Arc) -----
+// nvidia-smi only covers NVIDIA. When no nvidia-smi candidate works, the
+// unmodified LibreHardwareMonitorLib.dll shipped in assets/ is loaded by
+// PowerShell to read GPU sensors from AMD / Intel cards. The dll is copied
+// next to the store first: Add-Type rejects very deep paths (Fusion
+// 0x80131515) while the short store path loads fine. Memoized, so at most one
+// stat/copy per process.
+const LHM_DLL_ASSET = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'LibreHardwareMonitorLib.dll')
+const LHM_DLL_TARGET = join(STORE_DIR, 'LibreHardwareMonitorLib.dll')
+let lhmDllPathMemo
+
+function ensureLhmDll() {
+  if (process.platform !== 'win32') return null
+  if (lhmDllPathMemo !== undefined) return lhmDllPathMemo
+  try {
+    const assetSize = statSync(LHM_DLL_ASSET).size
+    let copyNeeded = true
+    if (existsSync(LHM_DLL_TARGET)) copyNeeded = statSync(LHM_DLL_TARGET).size !== assetSize
+    if (copyNeeded) {
+      mkdirSync(STORE_DIR, { recursive: true })
+      copyFileSync(LHM_DLL_ASSET, LHM_DLL_TARGET)
+    }
+    lhmDllPathMemo = LHM_DLL_TARGET
+  } catch {
+    lhmDllPathMemo = null
+  }
+  return lhmDllPathMemo
+}
+
+// PowerShell half of the fallback: __DLL__ is replaced with the copied dll path
+// right before the run. Prints one compressed JSON array (a single GPU may come
+// out as a bare object), or NO_GPU_HW / LHM_FAIL: … / ADDTYPE_FAIL: … .
+const LHM_GPU_PS = `$dll = '__DLL__'
+try { Unblock-File -Path $dll -ErrorAction SilentlyContinue } catch {}
+$ok = $true
+try { Add-Type -Path $dll -ErrorAction Stop } catch { $ok = $false; Write-Output ('ADDTYPE_FAIL: ' + $_.Exception.Message) }
+if ($ok) {
+  try {
+    $c = New-Object LibreHardwareMonitor.Hardware.Computer
+    $c.IsGpuEnabled = $true
+    $c.Open()
+    $items = @()
+    foreach ($h in $c.Hardware) {
+      $h.Update()
+      if ($h.HardwareType -notmatch '^Gpu') { continue }
+      $sen = @($h.Sensors)
+      $tmp = @($sen | Where-Object { $_.SensorType -eq 'Temperature' })
+      $core = @($tmp | Where-Object { $_.Name -match 'Core' })
+      $t = $null
+      if ($core.Count -gt 0) { $t = ($core | Sort-Object -Property Value -Descending | Select-Object -First 1).Value }
+      else { $alt = @($tmp | Where-Object { $_.Name -notmatch 'Hot Spot|Junction' }); if ($alt.Count -gt 0) { $t = $alt[0].Value } elseif ($tmp.Count -gt 0) { $t = $tmp[0].Value } }
+      $load = @($sen | Where-Object { $_.SensorType -eq 'Load' -and $_.Name -match 'GPU' })
+      $power = @($sen | Where-Object { $_.SensorType -eq 'Power' })
+      $fan = @($sen | Where-Object { $_.SensorType -eq 'Fan' })
+      $items += [pscustomobject]@{ name = [string]$h.Name; bus = [string]$h.HardwareType; tempC = $t; utilPct = $(if ($load.Count -gt 0) { $load[0].Value } else { $null }); powerW = $(if ($power.Count -gt 0) { $power[0].Value } else { $null }); fanPct = $(if ($fan.Count -gt 0) { $fan[0].Value } else { $null }) }
+    }
+    $c.Close()
+    if ($items.Count -eq 0) { Write-Output 'NO_GPU_HW' }
+    else { Write-Output ($items | ConvertTo-Json -Compress) }
+  } catch { Write-Output ('LHM_FAIL: ' + $_.Exception.Message) }
+}`
+
+// Pure: LHM_GPU_PS stdout -> GPU rows. A row survives only with a non-empty
+// name and a finite temperature in 0..150; utilPct is clamped to an integer
+// 0..100, powerW kept as a float. Fan values are dropped on purpose: LHM
+// reports RPM while fanPct is a percentage.
+function parseLhmGpu(stdout) {
+  const out = []
+  if (typeof stdout !== 'string') return out
+  const text = stdout.trim()
+  if (text === '' || text === 'NO_GPU_HW' || text.startsWith('LHM_FAIL') || text.startsWith('ADDTYPE_FAIL')) return out
+  let data = null
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return out
+  }
+  const items = Array.isArray(data) ? data : [data]
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (item === null || typeof item !== 'object') continue
+    const name = typeof item.name === 'string' ? item.name.trim() : ''
+    if (name === '') continue
+    const temp = typeof item.tempC === 'number' && Number.isFinite(item.tempC) ? item.tempC : null
+    if (temp === null || temp < 0 || temp > 150) continue
+    let utilPct = null
+    if (typeof item.utilPct === 'number' && Number.isFinite(item.utilPct)) {
+      utilPct = Math.round(Math.min(100, Math.max(0, item.utilPct)))
+    }
+    const powerW = typeof item.powerW === 'number' && Number.isFinite(item.powerW) ? item.powerW : null
+    out.push({ index: i, name, tempC: Math.round(temp), utilPct, powerW, fanPct: null })
+  }
+  return out
+}
+
 // Single line of JSON on stdout: {"tempC":N,"source":"acpi|lhm|ohm|probe"} or
 // {"tempC":null,"source":null,"err":"unavailable"}. Every step swallows its own
 // errors; the script deliberately contains no backslashes so this template
@@ -669,7 +765,29 @@ async function collectHwGpu() {
       lastReason = attempt.reason ?? 'empty'
     }
     if (run === null) {
-      hw.errors.gpu = lastReason
+      // No nvidia-smi candidate worked: fall back to the bundled, unmodified
+      // LibreHardwareMonitorLib.dll (AMD Radeon / Intel Arc GPU sensors).
+      let lhmRows = null
+      const lhmDllPath = ensureLhmDll()
+      if (lhmDllPath !== null) {
+        const lhmScript = LHM_GPU_PS.replace('__DLL__', () => lhmDllPath)
+        const lhmAttempt = await execCapture('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', lhmScript])
+        const parsed = parseLhmGpu(lhmAttempt.stdout)
+        if (parsed.length > 0) lhmRows = parsed
+      }
+      if (lhmRows === null) {
+        hw.errors.gpu = lastReason
+        return
+      }
+      hw.gpus = lhmRows
+      hw.errors.gpu = null
+      hw.collectedAt = Date.now()
+      hwHistory.unshift({
+        t: Date.now(),
+        cpuTemp: hw.cpu.tempC,
+        gpus: hw.gpus.map((g) => ({ index: g.index, tempC: g.tempC })),
+      })
+      if (hwHistory.length > HW_HISTORY_MAX) hwHistory.length = HW_HISTORY_MAX
       return
     }
     nvidiaSmiNextFirst = usedCandidate
@@ -743,6 +861,7 @@ export const __mm = {
   validatePrices,
   parseUsageNums,
   parseNvidiaSmi,
+  parseLhmGpu,
   estTokens,
   isPeakTime,
   bjDateParts,
@@ -901,6 +1020,7 @@ export function apply(ctx, config) {
   config = config || {}
 
   if (seedPricesFromDays()) persistStore(ctx.logger)
+  ensureLhmDll()
 
   const tap = (options, next) => {
     const downstream = next()
