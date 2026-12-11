@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+Fixed: GPU probe now falls back to explicit Windows nvidia-smi locations when the host process PATH lacks it; the successful candidate is cached and tried first on later polls.
+
 ## 0.2.1
 
 Fixed: default price seeding now also triggers lazily when the panel first reads the ledger (fresh installs with no history at startup previously stayed unpriced until the next host restart).

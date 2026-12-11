@@ -38,6 +38,16 @@ const NVIDIA_SMI_ARGS = [
   '--query-gpu=index,name,temperature.gpu,utilization.gpu,power.draw,fan.speed',
   '--format=csv,noheader,nounits',
 ]
+// PATH lookup first, then explicit Windows install locations (host PATH may lack nvidia-smi).
+const NVIDIA_SMI_CANDIDATES = process.platform === 'win32'
+  ? [
+    'nvidia-smi',
+    'C:\\Windows\\System32\\nvidia-smi.exe',
+    'C:\\Program Files\\NVIDIA Corporation\\NVDisplay.Container\\nvidia-smi.exe',
+  ]
+  : ['nvidia-smi']
+// Candidate that succeeded last time is tried first on later polls (module-level memo).
+let nvidiaSmiNextFirst = NVIDIA_SMI_CANDIDATES[0]
 const DANGER_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const CONTENT_CHUNK_TYPES = new Set(['text-delta', 'reasoning-delta', 'tool-call-delta'])
 const DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
@@ -645,11 +655,24 @@ async function collectHwGpu() {
   if (hwGpuInFlight) return
   hwGpuInFlight = true
   try {
-    const run = await execCapture('nvidia-smi', NVIDIA_SMI_ARGS)
-    if (run.reason !== null) {
-      hw.errors.gpu = run.reason
+    const candidates = [nvidiaSmiNextFirst, ...NVIDIA_SMI_CANDIDATES.filter((c) => c !== nvidiaSmiNextFirst)]
+    let run = null
+    let usedCandidate = null
+    let lastReason = 'unavailable'
+    for (const candidate of candidates) {
+      const attempt = await execCapture(candidate, NVIDIA_SMI_ARGS)
+      if (attempt.reason === null && attempt.stdout.trim() !== '') {
+        run = attempt
+        usedCandidate = candidate
+        break
+      }
+      lastReason = attempt.reason ?? 'empty'
+    }
+    if (run === null) {
+      hw.errors.gpu = lastReason
       return
     }
+    nvidiaSmiNextFirst = usedCandidate
     const rows = parseNvidiaSmi(run.stdout)
     let rawLines = 0
     for (const line of run.stdout.split(/\r?\n/)) if (line.trim() !== '') rawLines += 1

@@ -286,6 +286,28 @@ eq(dayKey(new Date(2026, 10, 30, 23, 59, 59).getTime()), '2026-11-30', 'dayKey l
   console.log('SEED_LAZY_OK')
 }
 
+{
+  const { readFileSync } = await import('node:fs')
+  const srcSmi = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const countSmi = (needle) => srcSmi.split(needle).length - 1
+  const gpuBody = srcSmi.slice(srcSmi.indexOf('async function collectHwGpu'))
+  const smiFailures = []
+  if (countSmi('NVIDIA_SMI_CANDIDATES') < 2) {
+    smiFailures.push(`NVIDIA_SMI_CANDIDATES=${countSmi('NVIDIA_SMI_CANDIDATES')}`)
+  }
+  if (!gpuBody.includes('for (const candidate of candidates)')) {
+    smiFailures.push('collectHwGpu has no candidate loop')
+  }
+  if (countSmi('nvidiaSmiNextFirst') < 3) {
+    smiFailures.push(`nvidiaSmiNextFirst=${countSmi('nvidiaSmiNextFirst')}`)
+  }
+  if (smiFailures.length > 0) {
+    console.log(`SMI_FALLBACK_FAIL: ${smiFailures.join('; ')}`)
+    process.exit(1)
+  }
+  console.log('SMI_FALLBACK_OK')
+}
+
 if (failures > 0) {
   console.log(`FAIL host-test: ${failures} assertion(s) failed`)
   process.exit(1)
