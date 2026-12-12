@@ -768,15 +768,27 @@ async function collectHwGpu() {
       // No nvidia-smi candidate worked: fall back to the bundled, unmodified
       // LibreHardwareMonitorLib.dll (AMD Radeon / Intel Arc GPU sensors).
       let lhmRows = null
+      let lhmReason = 'skipped'
       const lhmDllPath = ensureLhmDll()
-      if (lhmDllPath !== null) {
+      if (lhmDllPath === null) {
+        lhmReason = process.platform === 'win32' ? 'no-dll' : 'non-win32'
+      } else {
         const lhmScript = LHM_GPU_PS.replace('__DLL__', () => lhmDllPath)
         const lhmAttempt = await execCapture('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', lhmScript])
-        const parsed = parseLhmGpu(lhmAttempt.stdout)
-        if (parsed.length > 0) lhmRows = parsed
+        if (lhmAttempt.reason !== null) {
+          lhmReason = 'spawn:' + lhmAttempt.reason
+        } else {
+          const parsed = parseLhmGpu(lhmAttempt.stdout)
+          if (parsed.length > 0) {
+            lhmRows = parsed
+          } else {
+            const first = String(lhmAttempt.stdout || '').trim().split('\n')[0]
+            lhmReason = 'empty' + (first ? ':' + first.slice(0, 80) : '')
+          }
+        }
       }
       if (lhmRows === null) {
-        hw.errors.gpu = lastReason
+        hw.errors.gpu = 'nvidia:' + lastReason + ' lhm:' + lhmReason
         return
       }
       hw.gpus = lhmRows

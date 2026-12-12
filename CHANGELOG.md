@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+Fixed: when GPU detection fails, `errors.gpu` now reports the reason from each probe stage (nvidia-smi candidates and the bundled LibreHardwareMonitor fallback) instead of only the last nvidia-smi error.
+
 ## 0.2.3
 
 Added: GPU temperature/utilization for AMD Radeon and Intel Arc out of the box — the plugin now bundles LibreHardwareMonitorLib (MPL-2.0, unmodified, loaded via PowerShell) as fallback when nvidia-smi is unavailable; NVIDIA path unchanged and still preferred.
