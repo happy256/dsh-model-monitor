@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+Fixed: cost card now says "no calls in range" (grey) when prices are configured but the selected period has no traffic — previously it misleadingly showed "Unpriced". Ranking notes now state they follow the selected period.
+Added: when a GPU is detected but its driver exposes no temperature sensor (common on AMD integrated GPUs), the panel shows an explanatory card instead of silently hiding hardware monitoring.
+
 ## 0.2.4
 
 Fixed: when GPU detection fails, `errors.gpu` now reports the reason from each probe stage (nvidia-smi candidates and the bundled LibreHardwareMonitor fallback) instead of only the last nvidia-smi error.
