@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+Changed: CPU card now leads with CPU utilization (performance counter, works without admin); temperature is a small note when available.
+
+Fixed: hardware history now recorded even when GPU probing fails.
+
 ## 0.2.5
 
 Fixed: cost card now says "no calls in range" (grey) when prices are configured but the selected period has no traffic — previously it misleadingly showed "Unpriced". Ranking notes now state they follow the selected period.

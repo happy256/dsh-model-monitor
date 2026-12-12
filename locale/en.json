@@ -36,6 +36,8 @@
   "last30": "last 30 calls",
   "hardware": "Hardware",
   "cpuTemp": "CPU temperature",
+  "cpuUtil": "CPU usage",
+  "cpuUtilNa": "usage unavailable",
   "gpuTemp": "GPU temperature",
   "na": "N/A",
   "util": "Util",

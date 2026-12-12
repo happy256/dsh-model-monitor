@@ -527,7 +527,7 @@ function recordUsage(options, usage, usageAt, timing) {
 const hw = {
   collectedAt: 0,
   gpus: [],
-  cpu: { tempC: null, source: null },
+  cpu: { tempC: null, source: null, utilPct: null },
   errors: { gpu: null, cpu: null },
 }
 const hwHistory = []
@@ -664,11 +664,27 @@ function parseLhmGpu(stdout) {
   return out
 }
 
-// Single line of JSON on stdout: {"tempC":N,"source":"acpi|lhm|ohm|probe"} or
-// {"tempC":null,"source":null,"err":"unavailable"}. Every step swallows its own
-// errors; the script deliberately contains no backslashes so this template
-// literal passes through verbatim.
+// Single line of compact JSON on stdout:
+// {"tempC":N,"source":"acpi|lhm|ohm|probe","utilPct":N} (nulls when unavailable).
+// CPU utilization comes from the performance counter, which works without admin;
+// the temperature chain is best-effort and may all fail. Every step swallows its
+// own errors, and the final Write-Output always emits exactly one JSON line.
+// The counter path is the only place with backslashes: they are doubled in this
+// template literal so PowerShell receives '\Processor(_Total)\% Processor Time'.
+// (SampleInterval 0.5 is rejected by Windows PowerShell 5.1 argument validation,
+// so the interval is 1 s with 2 samples: the last CookedValue covers that 1 s.)
 const HW_CPU_SCRIPT = `$ErrorActionPreference='SilentlyContinue'
+$util = $null
+try {
+  $ctr = Get-Counter '\\Processor(_Total)\\% Processor Time' -SampleInterval 1 -MaxSamples 2 -ErrorAction Stop
+  $samples = @($ctr.CounterSamples)
+  if ($samples.Count -gt 0) {
+    $uv = 0.0
+    if ([double]::TryParse([string]$samples[$samples.Count - 1].CookedValue, [ref]$uv)) {
+      $util = [math]::Round($uv, 1).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    }
+  }
+} catch {}
 $out = $null
 try {
   $z = Get-CimInstance -Namespace 'root/wmi' -ClassName 'MSAcpi_ThermalZoneTemperature' -ErrorAction Stop | Select-Object -First 1
@@ -708,7 +724,23 @@ if ($null -eq $out) {
   } catch {}
 }
 if ($null -eq $out) { $out = '{"tempC":null,"source":null,"err":"unavailable"}' }
-Write-Output $out`
+$tc = 'null'
+$src = 'null'
+try {
+  $j = ConvertFrom-Json $out
+  if ($null -ne $j.PSObject.Properties['tempC'] -and $null -ne $j.tempC) {
+    $tv = 0.0
+    if ([double]::TryParse([string]$j.tempC, [ref]$tv)) {
+      $tc = [math]::Round($tv, 1).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    }
+  }
+  if ($null -ne $j.PSObject.Properties['source'] -and $null -ne $j.source) {
+    $src = '"' + [string]$j.source + '"'
+  }
+} catch {}
+$utilJson = 'null'
+if ($null -ne $util) { $utilJson = $util }
+Write-Output ('{"tempC":' + $tc + ',"source":' + $src + ',"utilPct":' + $utilJson + '}')`
 
 function hwExecReason(error) {
   if (!error) return null
@@ -717,9 +749,9 @@ function hwExecReason(error) {
   return String((error && error.message) || error).slice(0, 120)
 }
 
-function execCapture(cmd, args) {
+function execCapture(cmd, args, timeoutMs) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: HW_TIMEOUT_MS, windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout) => {
+    execFile(cmd, args, { timeout: timeoutMs ?? HW_TIMEOUT_MS, windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout) => {
       resolve({ reason: hwExecReason(error), stdout: typeof stdout === 'string' ? stdout : '' })
     })
   })
@@ -740,7 +772,12 @@ function parseCpuTempJson(stdout) {
     if (obj === null || typeof obj !== 'object') continue
     const tempC = typeof obj.tempC === 'number' && Number.isFinite(obj.tempC) ? Math.round(obj.tempC * 10) / 10 : null
     const source = typeof obj.source === 'string' ? obj.source : null
-    return { tempC, source }
+    let utilPct = null
+    if (typeof obj.utilPct === 'number' && Number.isFinite(obj.utilPct)) {
+      const clamped = Math.min(100, Math.max(0, obj.utilPct))
+      utilPct = Math.round(clamped * 10) / 10
+    }
+    return { tempC, source, utilPct }
   }
   return null
 }
@@ -794,12 +831,6 @@ async function collectHwGpu() {
       hw.gpus = lhmRows
       hw.errors.gpu = null
       hw.collectedAt = Date.now()
-      hwHistory.unshift({
-        t: Date.now(),
-        cpuTemp: hw.cpu.tempC,
-        gpus: hw.gpus.map((g) => ({ index: g.index, tempC: g.tempC })),
-      })
-      if (hwHistory.length > HW_HISTORY_MAX) hwHistory.length = HW_HISTORY_MAX
       return
     }
     nvidiaSmiNextFirst = usedCandidate
@@ -809,12 +840,6 @@ async function collectHwGpu() {
     hw.gpus = rows
     hw.errors.gpu = rows.length < rawLines ? 'parse' : null
     hw.collectedAt = Date.now()
-    hwHistory.unshift({
-      t: Date.now(),
-      cpuTemp: hw.cpu.tempC,
-      gpus: hw.gpus.map((g) => ({ index: g.index, tempC: g.tempC })),
-    })
-    if (hwHistory.length > HW_HISTORY_MAX) hwHistory.length = HW_HISTORY_MAX
   } catch (error) {
     hw.errors.gpu = hwExecReason(error)
   } finally {
@@ -828,7 +853,9 @@ async function collectHwCpu() {
   if (hwCpuInFlight) return
   hwCpuInFlight = true
   try {
-    const run = await execCapture('powershell', ['-NoProfile', '-NonInteractive', '-Command', HW_CPU_SCRIPT])
+    // Get-Counter needs ~2s for two samples on top of process startup; give this
+    // probe a wider budget than the nvidia-smi probes.
+    const run = await execCapture('powershell', ['-NoProfile', '-NonInteractive', '-Command', HW_CPU_SCRIPT], 8000)
     if (run.reason !== null) {
       hw.errors.cpu = run.reason
       return
@@ -840,6 +867,14 @@ async function collectHwCpu() {
     }
     hw.cpu = parsed
     hw.errors.cpu = null
+    // history push lives here (works even when GPU probing fails)
+    hwHistory.unshift({
+      t: Date.now(),
+      cpuTemp: hw.cpu.tempC,
+      cpuUtil: hw.cpu.utilPct,
+      gpus: (hw.gpus || []).map((g) => ({ index: g.index, tempC: g.tempC })),
+    })
+    if (hwHistory.length > HW_HISTORY_MAX) hwHistory.length = HW_HISTORY_MAX
   } catch (error) {
     hw.errors.cpu = hwExecReason(error)
   } finally {
@@ -874,6 +909,8 @@ export const __mm = {
   parseUsageNums,
   parseNvidiaSmi,
   parseLhmGpu,
+  parseCpuTempJson,
+  HW_CPU_SCRIPT,
   estTokens,
   isPeakTime,
   bjDateParts,

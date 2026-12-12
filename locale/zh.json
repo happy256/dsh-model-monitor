@@ -36,6 +36,8 @@
   "last30": "最近30次",
   "hardware": "硬件温度",
   "cpuTemp": "CPU 温度",
+  "cpuUtil": "CPU 使用率",
+  "cpuUtilNa": "使用率不可读",
   "gpuTemp": "GPU 温度",
   "na": "N/A",
   "util": "利用率",

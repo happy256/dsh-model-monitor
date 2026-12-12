@@ -351,6 +351,60 @@ eq(dayKey(new Date(2026, 10, 30, 23, 59, 59).getTime()), '2026-11-30', 'dayKey l
   console.log('LHM_PARSE_OK')
 }
 
+// --- parseCpuTempJson: CPU utilization field ---------------------------
+{
+  const p = __mm.parseCpuTempJson
+  let utilFailures = 0
+  const utilEq = (a, b, label) => {
+    if (!Object.is(a, b)) {
+      utilFailures += 1
+      console.log(`FAIL cpu-util ${label} got=${JSON.stringify(a)} want=${JSON.stringify(b)}`)
+    }
+  }
+  const a = p('{"tempC":66.6,"source":"wmi","utilPct":57.34}')
+  utilEq(a && a.utilPct, 57.3, 'utilPct rounded to 1 decimal')
+  utilEq(a && a.tempC, 66.6, 'tempC kept')
+  utilEq(a && a.source, 'wmi', 'source kept')
+  const hi = p('{"tempC":null,"source":null,"utilPct":120}')
+  utilEq(hi && hi.utilPct, 100, 'utilPct 120 clamped to 100')
+  const lo = p('{"tempC":null,"source":null,"utilPct":-3}')
+  utilEq(lo && lo.utilPct, 0, 'utilPct -3 clamped to 0')
+  const noTemp = p('{"tempC":null,"source":null,"utilPct":12.5}')
+  utilEq(noTemp && noTemp.tempC, null, 'missing temp -> null')
+  utilEq(noTemp && noTemp.utilPct, 12.5, 'utilPct kept without temp')
+  utilEq(p('{"tempC":40,"source":"acpi","utilPct":"junk"}').utilPct, null, 'junk utilPct -> null')
+  utilEq(p('{"tempC":40,"source":"acpi"}').utilPct, null, 'absent utilPct -> null')
+  utilEq(p('no json here'), null, 'no JSON line -> null')
+  utilEq(p(''), null, 'empty stdout -> null')
+  if (typeof __mm.HW_CPU_SCRIPT !== 'string' || __mm.HW_CPU_SCRIPT.length < 200) {
+    utilFailures += 1
+    console.log('FAIL cpu-util HW_CPU_SCRIPT not exported')
+  }
+  if (utilFailures > 0) {
+    console.log(`CPU_UTIL_FAIL: ${utilFailures} assertion(s) failed`)
+    process.exit(1)
+  }
+  console.log('CPU_UTIL_OK')
+}
+
+// --- live probe: run HW_CPU_SCRIPT through PowerShell, expect utilPct ---
+{
+  const { execFile } = await import('node:child_process')
+  const live = await new Promise((resolve) => {
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', __mm.HW_CPU_SCRIPT],
+      { timeout: 15000, windowsHide: true, maxBuffer: 256 * 1024 },
+      (error, stdout) => resolve({ error, stdout: typeof stdout === 'string' ? stdout : '' }))
+  })
+  const parsed = __mm.parseCpuTempJson(live.stdout)
+  const v = parsed && parsed.utilPct
+  if (live.error || typeof v !== 'number' || !(v >= 0)) {
+    failures += 1
+    console.log(`FAIL cpu-util live: err=${live.error && live.error.message ? String(live.error.message).slice(0, 80) : 'none'} parsed=${JSON.stringify(parsed)} stdout=${JSON.stringify(live.stdout.slice(0, 120))}`)
+  } else {
+    console.log(`CPU_UTIL_LIVE_OK util=${v} temp=${parsed.tempC} source=${parsed.source}`)
+  }
+}
+
 if (failures > 0) {
   console.log(`FAIL host-test: ${failures} assertion(s) failed`)
   process.exit(1)
