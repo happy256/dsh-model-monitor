@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+Changed: hardware cards refresh much more frequently — GPU sampling 5s → 2s, CPU sampling 15s → 5s, and the panel now re-fetches hardware data every 2s (was 5s). GPU probes stay cheap via nvidia-smi; the LibreHardwareMonitor fallback and the Get-Counter CPU probe self-throttle via in-flight guards so faster polling never overlaps or piles up.
+
 ## 0.2.6
 
 Changed: CPU card now leads with CPU utilization (performance counter, works without admin); temperature is a small note when available.

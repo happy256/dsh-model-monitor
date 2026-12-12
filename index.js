@@ -31,8 +31,11 @@ const DAY_MS = 86_400_000
 const PRICE_MAX_ROWS = 200
 const ID_MAX_LEN = 160
 const CURRENCY_MAX_LEN = 8
-const HW_POLL_MS = 5000
-const HW_CPU_POLL_MS = 15000
+// GPU probes are cheap (nvidia-smi ~0.2s); the LHM fallback self-throttles via
+// the in-flight guard. CPU uses a slower Get-Counter probe (~2.8s), so 5s keeps
+// a safe margin without overlapping samples.
+const HW_POLL_MS = 2000
+const HW_CPU_POLL_MS = 5000
 const HW_TIMEOUT_MS = 4000
 const HW_HISTORY_MAX = 720
 const NVIDIA_SMI_ARGS = [
